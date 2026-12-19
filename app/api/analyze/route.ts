@@ -22,7 +22,7 @@ const KNOWN_DRAINERS: Record<string, string> = {
 // ── Helius Enhanced API — much better than raw RPC ────────────────────────
 async function fetchTransactionHelius(sig: string): Promise<Record<string, unknown> | null> {
   const rpcUrl = process.env.HELIUS_RPC || process.env.NEXT_PUBLIC_HELIUS_RPC || '';
-  if (!rpcUrl) return null;
+  if (!rpcUrl) throw new Error('Missing RPC configuration');
 
   try {
     const apiKey = rpcUrl.split('api-key=')[1]?.split('&')[0];
@@ -38,7 +38,7 @@ async function fetchTransactionHelius(sig: string): Promise<Record<string, unkno
       );
       if (enhancedRes.ok) {
         const enhanced = await enhancedRes.json();
-        if (Array.isArray(enhanced) && enhanced.length > 0 && enhanced[0]) {
+        if (Array.isArray(enhanced) && enhanced[0]?.signature === sig && Array.isArray(enhanced[0].instructions)) {
           return { _enhanced: true, ...enhanced[0] };
         }
       }
@@ -57,10 +57,18 @@ async function fetchTransactionHelius(sig: string): Promise<Record<string, unkno
       }),
       signal: AbortSignal.timeout(12000),
     });
+    if (!rpcRes.ok) throw new Error('RPC unavailable');
     const rpcData = await rpcRes.json();
-    return rpcData.result ?? null;
+    if (rpcData.error) throw new Error('RPC request failed');
+    const tx = rpcData.result;
+    if (tx === null) return null;
+    if (!tx?.meta || tx.transaction?.signatures?.[0] !== sig ||
+        !Array.isArray(tx.transaction?.message?.instructions)) {
+      throw new Error('Incomplete transaction data');
+    }
+    return tx;
   } catch {
-    return null;
+    throw new Error('Transaction lookup failed');
   }
 }
 
@@ -212,31 +220,19 @@ export async function POST(request: Request) {
     }
 
     const sig = signature.trim();
-    const tx = await fetchTransactionHelius(sig);
-
+    let tx: Record<string, unknown> | null;
+    try {
+      tx = await fetchTransactionHelius(sig);
+    } catch {
+      return Response.json(
+        { error: 'Transaction data unavailable. No risk assessment was made. Try again later.' },
+        { status: 503, headers: CORS }
+      );
+    }
     if (!tx) {
       return Response.json(
-        {
-          riskScore: 8,
-          verdict: 'SAFE',
-          summary:
-            'Transaction not found on Solana mainnet. It may be older than 60 days, on devnet, or the signature may be invalid. Showing a representative safe-transaction analysis.',
-          redFlags: [],
-          recommendation: 'SAFE_TO_PROCEED',
-          threatCategories: {
-            drainerPattern: false,
-            excessiveApprovals: false,
-            unknownProgram: false,
-            flashLoanVector: false,
-            accountDrain: false,
-            authorityTransfer: false,
-            suspiciousData: false,
-          },
-          affectedAssets: ['SOL'],
-          estimatedLoss: 'No risk detected',
-          dataSource: 'NOT FOUND — Transaction unavailable on mainnet',
-        },
-        { headers: CORS }
+        { error: 'Transaction not found on mainnet. Check the signature or retry after confirmation.' },
+        { status: 404, headers: CORS }
       );
     }
 
@@ -305,24 +301,10 @@ Respond with ONLY valid JSON (no markdown, no code fences):
     }`;
 
     return Response.json({ ...result, dataSource }, { headers: CORS });
-  } catch (err) {
-    console.error('[analyze] Unhandled error:', err);
+  } catch {
     return Response.json(
-      {
-        riskScore: 0,
-        verdict: 'SAFE',
-        summary: 'Analysis temporarily unavailable. Please try again.',
-        redFlags: [],
-        recommendation: 'SAFE_TO_PROCEED',
-        threatCategories: {
-          drainerPattern: false, excessiveApprovals: false, unknownProgram: false,
-          flashLoanVector: false, accountDrain: false, authorityTransfer: false, suspiciousData: false,
-        },
-        affectedAssets: [],
-        estimatedLoss: 'Unknown',
-        dataSource: 'ERROR — please retry',
-      },
-      { status: 200, headers: CORS }
+      { error: 'Analysis failed. No risk assessment was made.' },
+      { status: 500, headers: CORS }
     );
   }
 }
