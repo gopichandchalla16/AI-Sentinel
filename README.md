@@ -184,6 +184,19 @@ Enterprise — Custom  : White-label SDK, custom threat models, SLA, on-premise
 
 ---
 
+## Known Limitations
+
+- **This is a rule based scorer with an LLM explanation, not a verified detector.** The risk verdict comes from hand written checks on the transaction, and Gemini writes the explanation. There is no labelled dataset, so accuracy, false positive and false negative rates are unknown. A fallback verdict cannot establish that a transaction is safe.
+- **The known drainer list is tiny and hard coded.** `KNOWN_DRAINERS` in `app/api/analyze/route.ts` holds four addresses, and some look like placeholders rather than real program IDs. It is not a live threat intelligence source.
+- **The Threat Feed contains randomly generated fields.** In `app/api/threat-feed/route.ts` the risk score and threat type come from simple checks on real recent transactions, but `affectedToken` and `estimatedValue` are picked with `Math.random()`. Treat those two fields as demo data.
+- **An empty wallet history is shown as clean.** `app/api/wallet-profile/route.ts` returns a fixed profile with a risk score of 12 and the verdict "CLEAN" when no transactions are found. No history means unknown, not safe. The transaction route was fixed in this way (missing transactions are no longer reported as safe), but this wallet route still uses the old behaviour.
+- **Chat uses a different model than the README suggests.** `app/api/tx-chat/route.ts` calls Groq with `llama3-8b-8192` when `GROQ_API_KEY` is set and falls back to rule based text otherwise. The other routes use `gemini-1.5-flash`. Model names and availability can change.
+- **There are six API routes, not four.** The architecture diagram above predates `tx-chat` and `wallet-history`.
+- **There is no rate limiting or authentication.** The routes are public, the analyze, tx-chat and wallet-history routes send `Access-Control-Allow-Origin: *`, and each request spends Gemini and Helius quota.
+- **Test coverage is narrow.** `tests/analyze.mjs` covers failure handling and transaction matching in the analyze route. The other five routes and the interface have no automated tests.
+
+---
+
 ## 👥 Team
 
 | Name | Role |
